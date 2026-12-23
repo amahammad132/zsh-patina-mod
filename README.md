@@ -19,7 +19,7 @@ Besides normal static highlighting, zsh-patina is able to dynamically detect whe
   * [Cargo (for Rust developers)](#cargo-for-rust-developers)
   * [`.deb` package (for Debian/Ubuntu)](#deb-package-for-debianubuntu)
   * [AUR (for Arch Linux)](#aur-for-arch-linux)
-  * [Nixpkgs (for Nix users)](#nixpkgs-for-nix-users)
+  * [Nix and Home Manager](#nix-and-home-manager)
   * [Scoop (for Windows)](#scoop-for-windows)
   * [Pre-compiled binaries (for everyone)](#pre-compiled-binaries-for-everyone)
   * [Build from source (for the brave ones)](#build-from-source-for-the-brave-ones)
@@ -124,29 +124,45 @@ Besides normal static highlighting, zsh-patina is able to dynamically detect whe
    exec zsh
    ```
 
-### Nixpkgs (for Nix users)
+### Nix and Home Manager
 
-1. Add the executable to your `systemPackages`, making it available in your PATH (optional):
+Run `nix build .` in this repository to build the executable and Zsh plugin.
+For Home Manager, add this input to your configuration's `flake.nix`:
 
-   ```nix
-   environment.systemPackages = [ pkgs.zsh-patina ];
-   ```
+```nix
+inputs.zsh-patina = {
+  url = "github:amahammad132/zsh-patina-mod";
+  inputs.nixpkgs.follows = "nixpkgs";
+};
+```
 
-2. Activate the plugin in your `.zshrc` file:
+Pass `inputs` to your Home Manager module via `extraSpecialArgs`. Add Patina
+to your packages and place its plugin last in your existing plugin list.
 
-   ```shell
-   # If you've added zsh-patina to systemPackages
-   eval "$(zsh-patina activate)"
+```nix
+{ inputs, pkgs, ... }:
+let
+  patina = inputs.zsh-patina.packages.${pkgs.stdenv.hostPlatform.system}.default;
+in
+{
+  home.packages = [ patina ];
+  programs.zsh = {
+    enable = true;
+    syntaxHighlighting.enable = false;
+    plugins = [
+      {
+        name = "zsh-patina";
+        src = patina;
+        file = "share/zsh-patina/zsh-patina.plugin.zsh";
+      }
+    ];
+  };
+}
+```
 
-   # Reference the executable direcly
-   eval "$(${pkgs.zsh-patina}/bin/zsh-patina activate)"
-   ```
-
-3. Restart your terminal, or run:
-
-   ```shell
-   exec zsh
-   ```
+Rebuild your configuration and run `exec zsh`. The plugin activates Patina
+automatically. To upgrade, run `nix flake update zsh-patina` in your
+configuration directory and rebuild.
 
 ### Scoop (for Windows)
 

@@ -1,37 +1,40 @@
 {
-  description = "zsh-patina: A blazingly fast Zsh plugin performing syntax highlighting of your command line while you type";
-  inputs = {
-    nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
-  };
+  description = "Zsh syntax highlighting with embedded program support";
+
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+
   outputs =
-    { self, nixpkgs }:
+    { nixpkgs, ... }:
     let
-      supportedSystems = [
+      inherit (nixpkgs) lib;
+      manifest = (lib.importTOML ./Cargo.toml).package;
+      systems = lib.intersectLists lib.systems.flakeExposed [
         "x86_64-linux"
         "aarch64-linux"
         "x86_64-darwin"
         "aarch64-darwin"
       ];
-      forAllSystems = nixpkgs.lib.genAttrs supportedSystems;
-      pkgsFor = nixpkgs.legacyPackages;
-    in {
-      packages = forAllSystems (system:  let
-        pkgs = import nixpkgs {inherit system;};
-        manifest = (pkgs.lib.importTOML ./Cargo.toml).package;
-      in {
-        default = pkgs.lib.warn
-          ''
-            zsh-patina has been added to nixpkgs-26.05 and nixpkgs-unstable.
-            The flake.nix in the zsh-patina repository is deprecated and will be removed.
-            Please change your configuration to use pkgs.zsh-patina from nixpkgs.
-            If unclear, consult the README of zsh-patina for instructions.
-          ''
-          (pkgs.rustPlatform.buildRustPackage rec {
+    in
+    {
+      packages = lib.genAttrs systems (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+        in
+        {
+          default = pkgs.rustPlatform.buildRustPackage {
             pname = manifest.name;
             version = manifest.version;
+            src = ./.;
             cargoLock.lockFile = ./Cargo.lock;
-            src = pkgs.lib.cleanSource ./.;
-          });
-      });
+
+            postInstall = ''
+              install -Dm644 zsh-patina.plugin.zsh "$out/share/zsh-patina/zsh-patina.plugin.zsh"
+            '';
+
+            meta.mainProgram = manifest.name;
+          };
+        }
+      );
     };
 }
