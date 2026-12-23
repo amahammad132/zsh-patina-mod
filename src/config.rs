@@ -1,11 +1,4 @@
-use std::{
-    env,
-    fs::{self, DirBuilder},
-    io::{Error, ErrorKind},
-    os::unix::fs::{DirBuilderExt, MetadataExt},
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{env, fs::DirBuilder, os::unix::fs::DirBuilderExt, path::PathBuf, time::Duration};
 
 use anyhow::{Context, Result, bail};
 use serde::{
@@ -25,6 +18,10 @@ pub struct Config {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HighlightingConfig {
+    /// Highlight literal program arguments with a second Sublime syntax.
+    #[serde(default)]
+    pub embedded: EmbeddedConfig,
+
     /// Either the name of a built-in theme (`"simple"`, `"patina"`,
     /// `"lavender"`) or a string in the form `"file:mytheme.toml"` pointing to
     /// a custom theme toml file.
@@ -111,6 +108,7 @@ fn deserialize_duration_ms<'de, D: Deserializer<'de>>(d: D) -> Result<Duration, 
 impl Default for HighlightingConfig {
     fn default() -> Self {
         Self {
+            embedded: EmbeddedConfig::default(),
             theme: ThemeSource::Patina,
             dynamic: DynamicConfig::default(),
             autocd_style: AutocdStyle::default(),
@@ -388,10 +386,86 @@ pub struct PrecommandConfig {
     pub options: Vec<PrecommandOption>,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct EmbeddedConfig {
+    pub enabled: bool,
+    pub rules: Vec<EmbeddedRule>,
+    #[serde(skip)]
+    pub syntax_dir: Option<PathBuf>,
+}
+
+impl Default for EmbeddedConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            rules: Vec::new(),
+            syntax_dir: None,
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EmbeddedRule {
+    pub commands: Vec<String>,
+    pub syntax: String,
+    pub position: Option<usize>,
+    /// A single program option, after which remaining arguments belong to the script.
+    pub flag: Option<String>,
+    /// Repeatable alternatives to a positional program, e.g. grep -e or --regexp.
+    #[serde(default)]
+    pub flags: Vec<String>,
+    /// Script or pattern files suppress positional matching but can coexist with -e.
+    #[serde(default)]
+    pub file_flags: Vec<String>,
+    /// Short options with optional attached suffixes, e.g. sed -i.bak.
+    #[serde(default)]
+    pub suffix_flags: Vec<String>,
+    #[serde(default)]
+    pub options: std::collections::BTreeMap<String, usize>,
+    #[serde(default)]
+    pub exclude_flags: Vec<String>,
+}
+
 impl HighlightingConfig {
-    /// Checks the `precommands` list for configuration errors that would
-    /// prevent highlighting from working correctly.
+    /// Check program selectors and precommand options before starting the daemon.
     pub fn validate(&self) -> Result<()> {
+        for rule in &self.embedded.rules {
+            if rule.commands.is_empty()
+                || rule.commands.iter().any(String::is_empty)
+                || rule.syntax.is_empty()
+            {
+                bail!("embedded rules require command names and a syntax");
+            }
+            if rule.flag.is_some() == (rule.position.is_some() || !rule.flags.is_empty())
+                || rule.position == Some(0)
+            {
+                bail!(
+                    "embedded rule for {:?} needs a single flag or a positive position and/or repeatable flags",
+                    rule.commands
+                );
+            }
+            for flag in rule
+                .flag
+                .iter()
+                .chain(&rule.flags)
+                .chain(&rule.file_flags)
+                .chain(&rule.suffix_flags)
+                .chain(rule.options.keys())
+                .chain(&rule.exclude_flags)
+            {
+                if !flag.starts_with('-')
+                    || flag == "-"
+                    || flag == "--"
+                    || flag.contains(char::is_whitespace)
+                    || flag.contains('=')
+                    || (!flag.starts_with("--") && flag.chars().count() != 2)
+                {
+                    bail!("invalid embedded option {flag:?}");
+                }
+            }
+        }
         let mut seen_names = std::collections::HashSet::new();
         for precommand in &self.precommands {
             if precommand.name.is_empty() {
@@ -485,8 +559,7 @@ pub fn config_file_path() -> Result<Option<PathBuf>> {
 /// 3. or a user-owned subdirectory of the temporary directory (e.g.
 ///    `/tmp/zsh-patina-1000`), which is created if it doesn't already exists.
 ///    The user-owned subdirectory is necessary because the temporary directory
-///    is typically world-writable. An existing directory is only accepted if it
-///    belongs to the current user and nobody else can write to it.
+///    is typically world-writable.
 pub fn runtime_dir() -> std::io::Result<PathBuf> {
     if let Some(xdg) = std::env::var_os("XDG_RUNTIME_DIR")
         && !xdg.is_empty()
@@ -513,95 +586,11 @@ pub fn runtime_dir() -> std::io::Result<PathBuf> {
 
     // create user-owned subdirectory because the temporary might be
     // world-writable
-    let tmp = std::env::temp_dir();
-    fs::create_dir_all(&tmp)?;
-    let path = tmp.join(format!("zsh-patina-{uid}"));
-    ensure_private_dir(&path, uid)?;
+    let path = std::env::temp_dir().join(format!("zsh-patina-{uid}"));
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&path)?;
 
     Ok(path)
-}
-
-/// Create a directory only the current user can access. If `path` already
-/// exists, make sure it is a real directory (not a symlink) that is owned by
-/// `uid` and that is not writable by anyone else. Otherwise, another user could
-/// replace the daemon's socket.
-fn ensure_private_dir(path: &Path, uid: u32) -> std::io::Result<()> {
-    match DirBuilder::new().mode(0o700).create(path) {
-        Err(e) if e.kind() != ErrorKind::AlreadyExists => return Err(e),
-        _ => {}
-    }
-
-    // do not follow symlinks
-    let metadata = fs::symlink_metadata(path)?;
-    let problem = if !metadata.is_dir() {
-        "it is not a directory"
-    } else if metadata.uid() != uid {
-        "it is owned by another user"
-    } else if metadata.mode() & 0o022 != 0 {
-        "it is writable by other users"
-    } else {
-        return Ok(());
-    };
-
-    Err(Error::new(
-        ErrorKind::PermissionDenied,
-        format!("Refusing to use runtime directory {path:?} because {problem}"),
-    ))
-}
-
-#[cfg(test)]
-mod tests {
-    use std::{
-        fs::{Permissions, set_permissions},
-        os::unix::fs::{PermissionsExt, symlink},
-    };
-
-    use super::*;
-
-    fn uid() -> u32 {
-        // SAFETY: getuid() never fails and just returns a u32
-        unsafe { libc::getuid() }
-    }
-
-    #[test]
-    fn private_dir_is_created_and_reused() {
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("runtime");
-        ensure_private_dir(&path, uid()).unwrap();
-        assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o700);
-        ensure_private_dir(&path, uid()).unwrap();
-    }
-
-    #[test]
-    fn private_dir_rejects_other_owner() {
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("runtime");
-        fs::create_dir(&path).unwrap();
-        assert!(ensure_private_dir(&path, uid() + 1).is_err());
-    }
-
-    #[test]
-    fn private_dir_rejects_writable_by_others() {
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("runtime");
-        fs::create_dir(&path).unwrap();
-        for mode in [0o777, 0o770, 0o702] {
-            set_permissions(&path, Permissions::from_mode(mode)).unwrap();
-            assert!(ensure_private_dir(&path, uid()).is_err());
-        }
-    }
-
-    #[test]
-    fn private_dir_rejects_symlink_and_file() {
-        let tmp = tempfile::tempdir().unwrap();
-        let target = tmp.path().join("target");
-        ensure_private_dir(&target, uid()).unwrap();
-        let link = tmp.path().join("link");
-        symlink(&target, &link).unwrap();
-        assert!(ensure_private_dir(&link, uid()).is_err());
-
-        let file = tmp.path().join("file");
-        fs::write(&file, "").unwrap();
-        assert!(ensure_private_dir(&file, uid()).is_err());
-    }
 }

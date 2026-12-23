@@ -1,0 +1,53 @@
+%YAML 1.2
+---
+name: Sed
+file_extensions: [sed]
+scope: source.sed
+contexts:
+  main:
+    - match: '#.*$'
+      scope: comment.line.number-sign.sed
+    - match: '[0-9]+|\$'
+      scope: constant.numeric.address.sed
+    - match: '/'
+      scope: punctuation.section.address.begin.sed
+      push:
+        - match: '/'
+          scope: punctuation.section.address.end.sed
+          pop: true
+        - include: scope:source.regexp#base-literal
+    # The first character after s or y is the delimiter for both fields.
+    - match: '([sy])([^\\\n])'
+      captures:
+        1: keyword.control.sed
+        2: punctuation.section.pattern.begin.sed
+      push: [flags, replacement, pattern]
+    - match: '[aicrRwWbtT:]'
+      scope: keyword.control.sed
+      push:
+        - match: '[^;\n]+'
+          scope: string.unquoted.sed
+        - match: '(?=;|$)'
+          pop: true
+    - match: '[dDeFgGhHlnNpPqQvxz=!]'
+      scope: keyword.control.sed
+    - match: '[{},;]'
+      scope: punctuation.section.sed
+  pattern:
+    - match: '\2'
+      scope: punctuation.section.pattern.end.sed
+      pop: true
+    - include: scope:source.regexp#base-literal
+  replacement:
+    - match: '\2'
+      scope: punctuation.section.replacement.end.sed
+      pop: true
+    - match: '&|\\[1-9]'
+      scope: variable.parameter.sed
+    - match: '\\.'
+      scope: constant.character.escape.sed
+  flags:
+    - match: '[gpIiemM0-9]+'
+      scope: storage.modifier.sed
+    - match: '(?=.)|$'
+      pop: true

@@ -178,11 +178,12 @@ fn run() -> Result<()> {
 
     // load config file
     let config = if let Some(config_file_path) = &config_file_path {
-        let c: Config = Figment::new()
+        let mut c: Config = Figment::new()
             .merge(Serialized::defaults(Config::default()))
             .merge(Toml::file(config_file_path))
             .extract()
             .with_context(|| format!("Unable to read config file {config_file_path:?}"))?;
+        c.highlighting.embedded.syntax_dir = config_file_path.parent().map(|p| p.join("syntaxes"));
         c.highlighting
             .validate()
             .with_context(|| format!("Unable to validate config file {config_file_path:?}"))?;

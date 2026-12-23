@@ -1429,13 +1429,29 @@ where
     Ok(result)
 }
 
+fn daemon_needs_restart(hello: &str, executable: &Path, runtime_dir: &Path) -> bool {
+    let version = hello
+        .split_ascii_whitespace()
+        .find_map(|kv| kv.strip_prefix("VER="));
+    if version != Some(env!("CARGO_PKG_VERSION")) {
+        return true;
+    }
+
+    // Local rebuilds can keep the same package version. The daemon writes its
+    // PID at startup, and subsequent lock-file refreshes only touch access time.
+    let modified = |path: &Path| fs::metadata(path).ok()?.modified().ok();
+    matches!(
+        (modified(executable), modified(&lock_path(runtime_dir))),
+        (Some(built), Some(started)) if built > started
+    )
+}
+
 pub fn activate(runtime_dir: &Path, config: &Config) -> Result<()> {
     check_config(config)?;
 
+    let exe = std::env::current_exe()?;
     let (role, already_running) = start_daemon_internal(runtime_dir, config, false)?;
     if role == Role::Parent {
-        let exe = std::env::current_exe()?;
-
         let template = ActivateTemplate {
             zsh_patina_path: exe.to_str().unwrap().to_string(),
             zsh_patina_runtime_dir: runtime_dir
@@ -1452,8 +1468,6 @@ pub fn activate(runtime_dir: &Path, config: &Config) -> Result<()> {
     }
 
     if already_running {
-        // Check the currently running daemon's version. Restart it if the
-        // versions don't match.
         let socket_path = sock_path(runtime_dir);
         let mut stream = connect_with_retry(&socket_path)?;
 
@@ -1467,13 +1481,7 @@ pub fn activate(runtime_dir: &Path, config: &Config) -> Result<()> {
         let mut reader = BufReader::new(&stream);
         reader.read_line(&mut response)?;
 
-        let daemon_version = response
-            .split_ascii_whitespace()
-            .find_map(|kv| kv.strip_prefix("VER="));
-        let our_version = env!("CARGO_PKG_VERSION");
-
-        if daemon_version.is_none_or(|v| v != our_version) {
-            // restart daemon
+        if daemon_needs_restart(&response, &exe, runtime_dir) {
             stop_daemon(runtime_dir)?;
             start_daemon(runtime_dir, config, false)?;
         }
@@ -1844,5 +1852,33 @@ pub fn status_daemon(runtime_dir: &Path) -> Result<()> {
         Ok(())
     } else {
         bail!("Daemon is stopped.");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::UNIX_EPOCH;
+
+    #[test]
+    fn activation_detects_same_version_rebuilds() -> Result<()> {
+        let runtime = tempfile::tempdir()?;
+        let dir = runtime.path();
+        let exe = dir.join("zsh-patina");
+        let binary = File::create(&exe)?;
+        let lock = File::create(lock_path(dir))?;
+        let hello = concat!("VER=", env!("CARGO_PKG_VERSION"), "\n");
+        let initial = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        binary.set_modified(initial)?;
+        lock.set_modified(initial)?;
+        assert!(!daemon_needs_restart(hello, &exe, dir));
+        assert!(daemon_needs_restart("VER=old\n", &exe, dir));
+        assert!(daemon_needs_restart("", &exe, dir));
+
+        binary.set_modified(initial + Duration::from_secs(10))?;
+        assert!(daemon_needs_restart(hello, &exe, dir));
+        lock.set_modified(initial + Duration::from_secs(20))?;
+        assert!(!daemon_needs_restart(hello, &exe, dir));
+        Ok(())
     }
 }

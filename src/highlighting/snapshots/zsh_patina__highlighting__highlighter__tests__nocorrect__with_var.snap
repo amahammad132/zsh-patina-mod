@@ -13,5 +13,8 @@ nocorrect VAR=value sh -c 'echo $VAR'
 24  25  `c`          variable.parameter.option
 25  26  ` `          meta.function-call.arguments
 26  27  `'`          punctuation.definition.string.begin
-27  36  `echo $VAR`  string.quoted.single
+27  31  `echo`       meta.function-call
+31  32  ` `          meta.function-call.arguments
+32  33  `$`          punctuation.definition.variable
+33  36  `VAR`        variable.other.readwrite
 36  37  `'`          punctuation.definition.string.end

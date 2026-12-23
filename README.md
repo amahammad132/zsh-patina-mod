@@ -28,6 +28,8 @@ Besides normal static highlighting, zsh-patina is able to dynamically detect whe
   * [oh-my-zsh](#oh-my-zsh)
   * [Zinit](#zinit)
 * [Configuration](#configuration)
+  * [Embedded programs](#embedded-programs)
+  * [Custom precommands](#custom-precommands)
 * [Theming](#theming)
 * [Completions (optional)](#completions-optional)
 * [Benchmarks](#benchmarks)
@@ -328,6 +330,75 @@ timeout_ms = 500
 ```shell
 zsh-patina restart
 ```
+
+### Embedded programs
+
+This fork highlights quoted programs and search patterns as you type. Build
+the local source with `cargo build --release --locked` and activate it in a
+Zsh session with `eval "$(./target/release/zsh-patina activate)"`.
+After rebuilding, repeat that activation command. It restarts a daemon that
+predates the executable, even when the package version is unchanged.
+The package manager instructions above install upstream releases.
+
+```sh
+jq -r '.users[] | select(.age > 18) | .name' data.json
+awk -F: '{print $1, $3}' /etc/passwd
+sed -E 's/([0-9]+)/[\1]/g' data.txt
+perl -ne 'print if /error/i' app.log
+python3 -c 'for i in range(4): print(i)'
+sh -c 'echo "$HOME"'
+rg -g '*.rs' 'fn\s+(\w+)' src
+grep -E -e '^WARN' -e '^ERROR' app.log
+```
+
+The [built-in rules](assets/embedded/defaults.toml) recognize positional
+programs, repeated `-e` expressions, Perl's `-E`, and Python and shell `-c`
+commands. Search patterns use a shared regex grammar, so colors may differ
+from the exact regex dialect of each tool. Fixed-string searches (`-F`) and
+script filenames keep their shell styles.
+
+Highlighting works inside single quotes and plain double quotes,
+including multiline and unfinished strings. Concatenated words and double
+quotes containing shell expansions or escapes keep their shell styles.
+The highlighter never executes the program.
+
+To reuse any grammar in Syntect's default collection, add a rule to
+`config.toml` and run `zsh-patina restart`. For other languages, place a
+trusted, Syntect-compatible `.sublime-syntax` file and any dependencies in
+`syntaxes/` beside your config (normally `~/.config/zsh-patina/syntaxes/`).
+These examples use bundled grammars.
+
+```toml
+[[highlighting.embedded.rules]]
+commands = ["node"]
+syntax = "js"
+flags = ["-e", "--eval", "-p", "--print"]
+options = { "-r" = 1, "--require" = 1 }
+
+[[highlighting.embedded.rules]]
+commands = ["myjq"]
+syntax = "jq"
+position = 1
+options = { "--arg" = 2, "--indent" = 1 }
+exclude_flags = ["-f", "--from-file"]
+```
+
+* Match commands by executable basename. The last rule for each name replaces
+  its entire earlier rule. Set `syntax` to a grammar name or file extension.
+* Use `flag` for a single program option such as `-c`. Use `flags` for
+  repeatable program options such as `-e` and `--regexp`.
+* Use `position` to count positional arguments from 1. When combined with
+  `flags`, this is a fallback. Any explicit program or `file_flags` option
+  suppresses it, so filenames following `-e` or `-f` stay unhighlighted.
+* Set `options` to the number of values each option consumes. Unlisted switches
+  consume none. Use `suffix_flags` for optional attached values such as
+  `-i.bak` and `exclude_flags` for modes that disable the rule.
+
+Missing syntaxes and parse errors leave the shell styling in place. Some
+newer Sublime Text features, such as syntax inheritance, are unsupported.
+Use [theme scopes](#scopes) such as `"support.function.builtin.jq" = "cyan"`
+to override individual token colors. To disable the feature, set
+`enabled = false` under `[highlighting.embedded]` in `config.toml`.
 
 ### Custom precommands
 

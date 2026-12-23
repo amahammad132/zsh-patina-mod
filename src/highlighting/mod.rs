@@ -1,6 +1,7 @@
 use std::ops::Range;
 
 mod dynamic;
+mod embedded;
 mod highlighter;
 mod historyexpansion;
 mod syntax;

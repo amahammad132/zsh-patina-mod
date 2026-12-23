@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use syntect::{
     dumps::{dump_to_file, dump_to_uncompressed_file},
     parsing::{
-        SyntaxDefinition, SyntaxSetBuilder,
+        SyntaxDefinition, SyntaxSet, SyntaxSetBuilder,
         syntax_definition::{MatchPattern, Pattern},
     },
 };
@@ -49,6 +49,25 @@ fn main() -> Result<()> {
     println!("cargo:rerun-if-changed=assets/Packages/ShellScript/Bash.sublime-syntax");
 
     let out_dir = env::var_os("OUT_DIR").unwrap();
+
+    // Keep embedded grammars separate from shell scopes and precommand rewrites.
+    let mut embedded = SyntaxSet::load_defaults_newlines().into_builder();
+    for path in [
+        "assets/embedded/SublimeJQ/JQ.sublime-syntax",
+        "assets/embedded/awk-sublime/AWK.sublime-syntax",
+        "assets/embedded/Sed.sublime-syntax",
+        "assets/embedded/Packages/Perl.sublime-syntax",
+    ] {
+        println!("cargo:rerun-if-changed={path}");
+        embedded.add(
+            SyntaxDefinition::load_from_str(&fs::read_to_string(path)?, true, None)
+                .with_context(|| format!("Unable to load {path}"))?,
+        );
+    }
+    dump_to_uncompressed_file(
+        &embedded.build(),
+        PathBuf::from(&out_dir).join("embedded.packdump"),
+    )?;
 
     // get all possible scopes from the Sublime syntax
     let syntax_yaml =

@@ -21,6 +21,7 @@ use crate::{
             DynamicHighlightingOptions, DynamicScopes, DynamicTokenGroup, DynamicTokenGroupBuilder,
             DynamicType, classify_argument, classify_callable,
         },
+        embedded::Embedded,
         historyexpansion::HistoryExpanded,
         syntax::load_syntax_set,
     },
@@ -311,6 +312,7 @@ pub struct Highlighter {
     syntect_theme: SyntectTheme,
     callable_choices: FxHashMap<CallableType, StaticStyle>,
     dynamic_scopes: DynamicScopes,
+    embedded: Option<Embedded>,
 }
 
 impl Highlighter {
@@ -379,6 +381,7 @@ impl Highlighter {
             syntect_theme,
             callable_choices,
             dynamic_scopes: DynamicScopes::new(),
+            embedded: Embedded::load(&config.embedded),
         })
     }
 
@@ -442,7 +445,7 @@ impl Highlighter {
 
     /// Highlight token groups into `mixins`, skipping disabled group types
     fn extend_mixins(
-        groups: Vec<DynamicTokenGroup>,
+        groups: &[DynamicTokenGroup],
         command: &str,
         options: &DynamicHighlightingOptions,
         mixins: &mut Vec<Span>,
@@ -474,7 +477,12 @@ impl Highlighter {
 
         let dynamic_highlighting_options = self.dynamic_options(request);
 
-        // fast path: skip group building when no dynamic feature is enabled
+        // Use the shell parser's word boundaries even without a working directory.
+        let mut embedded = self
+            .embedded
+            .as_ref()
+            .filter(|_| command.contains(['\'', '"']));
+        let mut groups = Vec::new();
         let dynamic_highlighting_enabled = self.dynamic_callables_enabled
             || self.dynamic_arguments_type != DynamicConfigType::None;
 
@@ -489,7 +497,9 @@ impl Highlighter {
 
         while let Some((line, expansions)) = history_expanded.next(&highlight_state.path.scopes) {
             if line.len() > self.max_line_length {
-                // skip lines that are too long
+                // A gap in the shell token stream makes argument matching unsafe.
+                embedded = None;
+                i += line.chars().count();
                 byte_offset += line.len();
                 continue;
             }
@@ -528,23 +538,21 @@ impl Highlighter {
                 i += len;
             }
 
-            // perform dynamic highlighting
-            if dynamic_highlighting_enabled
-                && let Some(dynamic_highlighting_options) = &dynamic_highlighting_options
+            if embedded.is_some()
+                || (dynamic_highlighting_enabled && dynamic_highlighting_options.is_some())
             {
-                let groups = dynamic_builder.build(&ops, byte_offset);
-                Self::extend_mixins(groups, command, dynamic_highlighting_options, &mut mixins);
+                groups.extend(dynamic_builder.build(&ops, byte_offset));
             }
-
             byte_offset += line.len();
         }
-
-        // perform dynamic highlighting for the remaining groups
-        if dynamic_highlighting_enabled
-            && let Some(dynamic_highlighting_options) = &dynamic_highlighting_options
-        {
-            let groups = dynamic_builder.finish(byte_offset);
-            Self::extend_mixins(groups, command, dynamic_highlighting_options, &mut mixins);
+        groups.extend(dynamic_builder.finish(byte_offset));
+        if dynamic_highlighting_enabled && let Some(options) = &dynamic_highlighting_options {
+            Self::extend_mixins(&groups, command, options, &mut mixins);
+        }
+        if let Some(embedded) = embedded {
+            embedded.highlight(command, &groups, &self.theme, &mut mixins, || {
+                start.elapsed() > self.timeout
+            });
         }
 
         // mix into result

@@ -1,0 +1,34 @@
+# Verdant • dark terminal backgrounds
+# Green is the base color for commands, flags, and unquoted arguments.
+"source" = "#a2de4e"
+"variable.function" = "#b2004e"
+"dynamic.callable" = "#d2d12a"
+"comment" = "#88a878"
+
+# Quoted strings and here-documents
+"string.quoted" = "#ff9e44"
+"string.unquoted.heredoc" = "#ff9e44"
+"constant.character.escape" = "#f0bf1f"
+
+# Shell wildcards, character sets, and brace expansion
+"keyword.operator.regexp.quantifier.shell" = "#c792ff"
+"keyword.control.regexp.set" = "#b79bff"
+"keyword.operator.word.shell" = "#c7c2ff"
+"meta.group.expansion.brace.shell" = "#c132ff"
+"punctuation.separator.character-class" = "#c2141f"
+
+# Keep embedded programs and search patterns distinct from their quotes.
+"keyword.operator" = "#0792ff"
+"keyword.control" = "#c7921f"
+"keyword.other" = "#47919f"
+"constant.numeric" = "#ff9e44"
+"support.function" = "#00d04e"
+"punctuation.section" = "#c792ff"
+
+# Unknown commands and syntax errors
+"dynamic.callable.missing" = { foreground = "#ff4040", bold = true }
+"invalid" = { foreground = "#ff4040", bold = true }
+
+# Keep the underlying text color, even for quoted paths.
+"dynamic.path.file.complete" = { underline = true }
+"dynamic.path.directory.complete" = { underline = true }
